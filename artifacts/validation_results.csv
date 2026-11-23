@@ -1,0 +1,17 @@
+model,setting,tuning_log_loss,fit_time_sec,selected_for_model,is_default_model
+Logistic Regression,C=0.01,0.544753278800851,0.0268,True,False
+Logistic Regression,C=0.1,0.6491229316989491,0.039,False,False
+Logistic Regression,C=1.0,1.0177749859774312,0.0615,False,False
+Logistic Regression,C=10.0,1.9266524894213752,0.0525,False,False
+Decision Tree,"max_depth=4, min_leaf=50",1.0024607507288932,0.0208,False,False
+Decision Tree,"max_depth=6, min_leaf=50",1.0085892629834596,0.0289,False,False
+Decision Tree,"max_depth=8, min_leaf=100",0.6043066446864559,0.0285,True,False
+Random Forest,"n_trees=100, max_depth=6",0.5615167988554421,0.2178,False,False
+Random Forest,"n_trees=100, max_depth=10",0.5539104025322572,0.212,False,False
+Random Forest,"n_trees=200, max_depth=10",0.5412470665609875,0.3869,True,True
+XGBoost,"trees=100, depth=3, lr=0.05",0.6639245791348704,0.0791,True,False
+XGBoost,"trees=150, depth=4, lr=0.05",0.7622338351819083,0.1478,False,False
+XGBoost,"trees=100, depth=5, lr=0.10",0.8792358730777282,0.1325,False,False
+KNN,"k=25, uniform",0.6643659568874463,0.0163,False,False
+KNN,"k=75, uniform",0.5809495129207434,0.0263,False,False
+KNN,"k=150, uniform",0.5644345069621376,0.0254,True,False

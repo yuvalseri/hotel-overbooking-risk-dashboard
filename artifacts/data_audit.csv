@@ -1,0 +1,11 @@
+step,remaining_rows,note
+1_raw_loaded,119390,Total rows loaded from source
+2_valid_target,119390,Valid binary is_canceled flag (0 or 1)
+3_valid_dates_and_permitted_fields,119390,Removed rows with invalid dates or missing permitted fields
+4_status_after_entry,119390,Removed rows where reservation_status_date < inferred_entry_date
+5_eligible_lead_time,68259,"Filtered lead_time in [0, 90]"
+6_eligible_entry_window,62881,"Filtered inferred_entry_date in [2015-07-01, 2017-05-31]"
+7_split_train,12285,Assigned to train (excluded 1436 immature labels)
+7_split_tuning,16255,Assigned to tuning (excluded 1567 immature labels)
+7_split_calibration,14200,Assigned to calibration (excluded 1841 immature labels)
+7_split_test,15297,Assigned to test (retrospective test labels)

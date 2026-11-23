@@ -1,0 +1,47 @@
+{
+  "data_version": "António, de Almeida & Nunes (2019) - H1 & H2 Combined",
+  "raw_data_path": "data/hotel_bookings.csv",
+  "artifacts_dir": "artifacts",
+  "random_seed": 42,
+  "epsilon": 1e-6,
+  "eligible_lead_time_min": 0,
+  "eligible_lead_time_max": 90,
+  "eligible_entry_start": "2015-07-01",
+  "eligible_entry_end": "2017-05-31",
+  "splits": {
+    "train": {
+      "start": "2015-07-01",
+      "end": "2015-12-31",
+      "next_period_start": "2016-01-01"
+    },
+    "tuning": {
+      "start": "2016-01-01",
+      "end": "2016-06-30",
+      "next_period_start": "2016-07-01"
+    },
+    "calibration": {
+      "start": "2016-07-01",
+      "end": "2016-12-31",
+      "next_period_start": "2017-01-01"
+    },
+    "test": {
+      "start": "2017-01-01",
+      "end": "2017-05-31",
+      "next_period_start": null
+    }
+  },
+  "permitted_raw_features": [
+    "hotel",
+    "arrival_date_year",
+    "arrival_date_month",
+    "arrival_date_day_of_month",
+    "lead_time",
+    "market_segment",
+    "customer_type"
+  ],
+  "default_planner_settings": {
+    "empty_room_cost": 100.0,
+    "walk_cost": 300.0,
+    "risk_limit_alpha": 0.10
+  }
+}
