@@ -1,0 +1,8 @@
+venv/
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+https://github.com/yuvalseri/hotel-overbooking-risk-dashboard.git
