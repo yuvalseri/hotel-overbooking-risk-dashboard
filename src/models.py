@@ -6,6 +6,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
@@ -37,14 +38,24 @@ def compute_log_loss(y_true, probs, eps=1e-6):
 
 
 def build_preprocessor(feature_list):
-    """בניית טרנספורמציה שלומדת אך ורק מנתוני האימון (עמוד 6)."""
+    """בניית טרנספורמציה שלומדת השלמת חסרים ונרמול אך ורק מנתוני האימון."""
     num_cols = [c for c in feature_list if c == "lead_time"]
     cat_cols = [c for c in feature_list if c != "lead_time"]
 
+    num_pipe = Pipeline([
+        ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+        ("scaler", StandardScaler())
+    ])
+
+    cat_pipe = Pipeline([
+        ("imputer", SimpleImputer(strategy="constant", fill_value="Missing")),
+        ("ohe", OneHotEncoder(handle_unknown="ignore", sparse_output=False))
+    ])
+
     return ColumnTransformer(
         transformers=[
-            ("num", StandardScaler(), num_cols),
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_cols)
+            ("num", num_pipe, num_cols),
+            ("cat", cat_pipe, cat_cols)
         ]
     )
 
