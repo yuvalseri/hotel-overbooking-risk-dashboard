@@ -1,5 +1,6 @@
 step,remaining_rows,note
 1_raw_loaded,119390,Total rows loaded from source
+1b_duplicate_check,119390,Found 31994 identical-looking rows; retained all (anonymised multi-room bookings)
 2_valid_target,119390,Valid binary is_canceled flag (0 or 1)
 3_valid_dates_and_permitted_fields,119390,Removed rows with invalid dates or missing permitted fields
 4_status_after_entry,119390,Removed rows where reservation_status_date < inferred_entry_date

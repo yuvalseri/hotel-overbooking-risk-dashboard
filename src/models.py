@@ -19,7 +19,9 @@ CORE_FEATURES = [
     "arrival_day_of_week",
     "lead_time",
     "market_segment",
-    "customer_type"
+    "customer_type",
+    "is_weekend",
+    "lead_time_bucket"
 ]
 
 SMALL_FEATURES = [

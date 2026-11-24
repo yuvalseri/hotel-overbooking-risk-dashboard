@@ -85,6 +85,13 @@ def load_and_audit_data(config_path="config.json"):
     # הוספת פיצ'ר יום בשבוע של ההגעה
     df["arrival_day_of_week"] = df["scheduled_arrival_date"].dt.day_name()
 
+    df["is_weekend"] = df["arrival_day_of_week"].isin(["Friday", "Saturday"]).astype(int).astype(str)
+    df["lead_time_bucket"] = pd.cut(
+        df["lead_time"],
+        bins=[-1, 7, 30, 90],
+        labels=["last_minute_0_7", "medium_8_30", "early_31_90"]
+    ).astype(str)
+
     # חלוקה כרונולוגית ואכיפת חוק הבשלת תווית (Label Maturity)
     df["split"] = "unassigned"
     splits_cfg = config["splits"]
