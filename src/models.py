@@ -32,8 +32,16 @@ SMALL_FEATURES = [
 ]
 
 
+def predict_positive_proba(pipe, X, pos_label=1):
+    """חילוץ הסתברות מפורשת למחלקה 1 לפי אינדקס classes_ למניעת היפוך מחלקות."""
+    proba = pipe.predict_proba(X)
+    classes = list(pipe.classes_)
+    pos_idx = classes.index(pos_label)
+    return proba[:, pos_idx]
+
+
 def compute_log_loss(y_true, probs, eps=1e-6):
-    """חישוב Log-loss עם חיתוך הסתברויות לפי עמוד 9 במטלה."""
+    """חישוב Log-loss עם חיתוך הסתברויות למניעת ערכי קיצון."""
     y_true = np.asarray(y_true, dtype=float)
     q = np.clip(probs, eps, 1.0 - eps)
     return float(-np.mean(y_true * np.log(q) + (1.0 - y_true) * np.log(1.0 - q)))
@@ -63,7 +71,7 @@ def build_preprocessor(feature_list):
 
 
 class SigmoidCalibrator:
-    """כיול הסתברויות באמצעות התאמת רגרסיה לוגיסטית על ה-Log-odds (עמוד 8)."""
+    """כיול הסתברויות באמצעות התאמת רגרסיה לוגיסטית על ה-Log-odds."""
     def __init__(self, eps=1e-6):
         self.eps = eps
         self.lr = LogisticRegression(penalty=None, solver="lbfgs")
@@ -79,7 +87,7 @@ class SigmoidCalibrator:
 
     def predict_proba(self, raw_probs):
         z = self._to_log_odds(raw_probs)
-        return self.lr.predict_proba(z)[:, 1]
+        return predict_positive_proba(self.lr, z, pos_label=1)
 
 
 def train_tune_and_calibrate(df, config):
@@ -96,10 +104,10 @@ def train_tune_and_calibrate(df, config):
     y_tuning = tuning_df["y"].values
     y_cal = cal_df["y"].values
 
-    # קו בסיס קבוע: שיעור הביטולים בסט האימון (עמוד 7)
+    # קו בסיס קבוע: שיעור הביטולים בסט האימון
     constant_rate = float(np.mean(y_train))
 
-    # 1. השוואת תרומת הקטגוריות (Small vs Full Core) עם Logistic Regression (עמוד 6)
+    # 1. השוואת תרומת הקטגוריות (Small vs Full Core) עם Logistic Regression
     ablation_records = []
     for subset_name, feat_cols in [("small_inputs", SMALL_FEATURES), ("full_core_inputs", CORE_FEATURES)]:
         for c_val in [0.01, 0.1, 1.0, 10.0]:
@@ -110,7 +118,7 @@ def train_tune_and_calibrate(df, config):
             t0 = time.time()
             pipe.fit(train_df[feat_cols], y_train)
             fit_time = time.time() - t0
-            tuning_probs = pipe.predict_proba(tuning_df[feat_cols])[:, 1]
+            tuning_probs = predict_positive_proba(pipe, tuning_df[feat_cols], pos_label=1)
             loss = compute_log_loss(y_tuning, tuning_probs, eps)
             ablation_records.append({
                 "input_set": subset_name,
@@ -123,7 +131,7 @@ def train_tune_and_calibrate(df, config):
     ablation_df = pd.DataFrame(ablation_records)
     ablation_df.to_csv(os.path.join(artifacts_dir, "input_ablation_results.csv"), index=False)
 
-    # 2. הגדרת 5 המסווגים ולפחות 3 קונפיגורציות לכל אחד (עמוד 7)
+    # 2. הגדרת 5 המסווגים ולפחות 3 קונפיגורציות לכל אחד
     candidate_grids = {
         "Logistic Regression": [
             ("C=0.01", LogisticRegression(C=0.01, max_iter=1000, random_state=seed)),
@@ -169,7 +177,7 @@ def train_tune_and_calibrate(df, config):
             pipe.fit(train_df[CORE_FEATURES], y_train)
             fit_time = time.time() - t0
 
-            tuning_raw_probs = pipe.predict_proba(tuning_df[CORE_FEATURES])[:, 1]
+            tuning_raw_probs = predict_positive_proba(pipe, tuning_df[CORE_FEATURES], pos_label=1)
             t_loss = compute_log_loss(y_tuning, tuning_raw_probs, eps)
 
             row = {
@@ -182,7 +190,7 @@ def train_tune_and_calibrate(df, config):
             }
             validation_rows.append(row)
 
-            # בחירת הקונפיגורציה הטובה ביותר למודל (עמוד 8)
+            # בחירת הקונפיגורציה הטובה ביותר למודל
             if t_loss < best_loss:
                 best_loss = t_loss
                 best_entry = (row, pipe, fit_time)
@@ -191,7 +199,7 @@ def train_tune_and_calibrate(df, config):
         chosen_row, chosen_pipe, chosen_time = best_entry
         chosen_row["selected_for_model"] = True
 
-        cal_raw_probs = chosen_pipe.predict_proba(cal_df[CORE_FEATURES])[:, 1]
+        cal_raw_probs = predict_positive_proba(chosen_pipe, cal_df[CORE_FEATURES], pos_label=1)
         calibrator = SigmoidCalibrator(eps=eps).fit(cal_raw_probs, y_cal)
 
         frozen_models[model_name] = {

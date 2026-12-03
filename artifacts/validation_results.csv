@@ -1,17 +1,17 @@
 model,setting,tuning_log_loss,fit_time_sec,selected_for_model,is_default_model
-Logistic Regression,C=0.01,0.5339905020326666,0.0474,True,False
-Logistic Regression,C=0.1,0.6382865764640899,0.0704,False,False
-Logistic Regression,C=1.0,1.0457093028252382,0.0725,False,False
-Logistic Regression,C=10.0,1.5271322030355858,0.0814,False,False
-Decision Tree,"max_depth=4, min_leaf=50",1.0024607507288932,0.0303,False,False
-Decision Tree,"max_depth=6, min_leaf=50",1.0309367620834917,0.0411,False,False
-Decision Tree,"max_depth=8, min_leaf=100",0.6012356685125428,0.0339,True,False
-Random Forest,"n_trees=100, max_depth=6",0.5460948096965738,0.2292,False,False
-Random Forest,"n_trees=100, max_depth=10",0.5427059057998035,0.2185,False,False
-Random Forest,"n_trees=200, max_depth=10",0.5313547641625875,0.4434,True,True
-XGBoost,"trees=100, depth=3, lr=0.05",0.6607981078303784,0.1039,True,False
-XGBoost,"trees=150, depth=4, lr=0.05",0.7659345849464991,0.1982,False,False
-XGBoost,"trees=100, depth=5, lr=0.10",0.8935514184637714,0.1361,False,False
-KNN,"k=25, uniform",0.6934512087212915,0.0281,False,False
-KNN,"k=75, uniform",0.5777792385356441,0.0391,False,False
-KNN,"k=150, uniform",0.5466086787828422,0.0337,True,False
+Logistic Regression,C=0.01,0.5339905020326666,0.0399,True,False
+Logistic Regression,C=0.1,0.6382865764640899,0.073,False,False
+Logistic Regression,C=1.0,1.0457093028252382,0.0708,False,False
+Logistic Regression,C=10.0,1.5271322030355858,0.0822,False,False
+Decision Tree,"max_depth=4, min_leaf=50",1.0024607507288932,0.0387,False,False
+Decision Tree,"max_depth=6, min_leaf=50",1.0309367620834917,0.0475,False,False
+Decision Tree,"max_depth=8, min_leaf=100",0.6012356685125428,0.0389,True,False
+Random Forest,"n_trees=100, max_depth=6",0.5460948096965738,0.2224,False,False
+Random Forest,"n_trees=100, max_depth=10",0.5427059057998035,0.2834,False,False
+Random Forest,"n_trees=200, max_depth=10",0.5313547641625875,0.3985,True,True
+XGBoost,"trees=100, depth=3, lr=0.05",0.6607981078303784,0.1488,True,False
+XGBoost,"trees=150, depth=4, lr=0.05",0.7659345849464991,0.1494,False,False
+XGBoost,"trees=100, depth=5, lr=0.10",0.8935514184637714,0.1501,False,False
+KNN,"k=25, uniform",0.6934512087212915,0.0326,False,False
+KNN,"k=75, uniform",0.5777792385356441,0.0359,False,False
+KNN,"k=150, uniform",0.5466086787828422,0.0379,True,False

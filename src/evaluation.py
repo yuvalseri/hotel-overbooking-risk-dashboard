@@ -1,6 +1,9 @@
 import os
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -10,11 +13,52 @@ from sklearn.metrics import (
     brier_score_loss,
     confusion_matrix
 )
-from src.models import CORE_FEATURES, compute_log_loss
+from src.models import CORE_FEATURES, compute_log_loss, predict_positive_proba
+
+
+def compute_brier_score(y_true, probs):
+    """חישוב מדד Brier Score (ממוצע ריבועי ההפרשים בין ההסתברות לתוצאת האמת)."""
+    y_true = np.asarray(y_true, dtype=float)
+    probs = np.asarray(probs, dtype=float)
+    return float(brier_score_loss(y_true, probs))
+
+
+def compute_classification_metrics(y_true, probs, threshold=0.50, eps=1e-6, roc_auc_override=None):
+    """חישוב כלל מדדי ההצלחה וספירות מטריצת הבלבול; מדד לא מוגדר מוחזר כ-np.nan."""
+    y_true = np.asarray(y_true, dtype=int)
+    probs = np.asarray(probs, dtype=float)
+    pred_label = (probs >= threshold).astype(int)
+
+    tn, fp, fn, tp = confusion_matrix(y_true, pred_label, labels=[0, 1]).ravel()
+
+    precision = float(precision_score(y_true, pred_label)) if (tp + fp) > 0 else np.nan
+    recall = float(recall_score(y_true, pred_label)) if (tp + fn) > 0 else np.nan
+    f1 = float(f1_score(y_true, pred_label)) if (2 * tp + fp + fn) > 0 else np.nan
+
+    if roc_auc_override is not None:
+        roc_auc = float(roc_auc_override)
+    elif len(np.unique(y_true)) > 1:
+        roc_auc = float(roc_auc_score(y_true, probs))
+    else:
+        roc_auc = np.nan
+
+    return {
+        "log_loss": compute_log_loss(y_true, probs, eps),
+        "brier": compute_brier_score(y_true, probs),
+        "accuracy": float(accuracy_score(y_true, pred_label)),
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "roc_auc": roc_auc,
+        "tp": int(tp),
+        "fp": int(fp),
+        "tn": int(tn),
+        "fn": int(fn),
+    }
 
 
 def compute_reliability_table(y_true, probs, n_bins=10):
-    """חישוב עקומת כיול ל-10 רצועות קבועות ברוחב 0.1 כולל 1.0 (עמוד 10)."""
+    """חישוב עקומת כיול ל-10 רצועות קבועות ברוחב 0.1 כולל 1.0."""
     y_true = np.asarray(y_true, dtype=float)
     probs = np.asarray(probs, dtype=float)
     edges = np.linspace(0.0, 1.0, n_bins + 1)
@@ -38,10 +82,83 @@ def compute_reliability_table(y_true, probs, n_bins=10):
     return pd.DataFrame(rows)
 
 
+def plot_reliability_diagrams(reliability_df, default_model, artifacts_dir):
+    """יצירת גרפי Reliability Diagram להשוואת תחזיות גולמיות מול מכוילות מול קו הייחוס."""
+    # 1. גרף מפורט עבור מודל ברירת המחדל (כולל התפלגות כמויות בכל טווח)
+    df_def = reliability_df[reliability_df["model"] == default_model]
+    raw_def = df_def[df_def["stage"] == "raw"].sort_values("bin_index")
+    cal_def = df_def[df_def["stage"] == "calibrated"].sort_values("bin_index")
+
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(8, 8), gridspec_kw={"height_ratios": [3, 1.2]}, sharex=True
+    )
+    ax1.plot([0, 1], [0, 1], "k--", linewidth=1.2, label="Perfect Calibration (y = x)")
+
+    valid_raw = raw_def[raw_def["count"] > 0]
+    valid_cal = cal_def[cal_def["count"] > 0]
+
+    ax1.plot(
+        valid_raw["mean_predicted"], valid_raw["observed_rate"],
+        marker="o", linestyle="--", color="#d95f02", label=f"{default_model} (Raw)"
+    )
+    ax1.plot(
+        valid_cal["mean_predicted"], valid_cal["observed_rate"],
+        marker="s", linestyle="-", linewidth=2, color="#1b9e77", label=f"{default_model} (Calibrated)"
+    )
+    ax1.set_ylabel("Observed Cancellation Rate")
+    ax1.set_title(f"Reliability Diagram - {default_model} (Test Set)")
+    ax1.set_xlim(0.0, 1.0)
+    ax1.set_ylim(0.0, 1.0)
+    ax1.grid(True, alpha=0.3)
+    ax1.legend(loc="upper left")
+
+    bin_centers = np.linspace(0.05, 0.95, 10)
+    ax2.bar(bin_centers - 0.018, raw_def["count"], width=0.035, color="#d95f02", alpha=0.75, label="Raw Count")
+    ax2.bar(bin_centers + 0.018, cal_def["count"], width=0.035, color="#1b9e77", alpha=0.75, label="Calibrated Count")
+    ax2.set_xlabel("Mean Predicted Probability (10 Bins of Width 0.1)")
+    ax2.set_ylabel("Booking Count")
+    ax2.set_xticks(np.linspace(0.0, 1.0, 11))
+    ax2.grid(True, alpha=0.3)
+    ax2.legend(loc="upper right")
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(artifacts_dir, "reliability_diagram_default.png"), dpi=150)
+    plt.close(fig)
+
+    # 2. גרף השוואתי לכל חמשת המודלים (Raw מול Calibrated)
+    models = list(reliability_df["model"].unique())
+    n_models = len(models)
+    fig_all, axes = plt.subplots(1, n_models, figsize=(4.2 * n_models, 4.2), sharey=True)
+    if n_models == 1:
+        axes = [axes]
+
+    for ax, m_name in zip(axes, models):
+        sub = reliability_df[reliability_df["model"] == m_name]
+        r_sub = sub[sub["stage"] == "raw"]
+        c_sub = sub[sub["stage"] == "calibrated"]
+        r_val = r_sub[r_sub["count"] > 0]
+        c_val = c_sub[c_sub["count"] > 0]
+
+        ax.plot([0, 1], [0, 1], "k--", linewidth=1.0, label="Reference")
+        ax.plot(r_val["mean_predicted"], r_val["observed_rate"], "o--", color="#d95f02", label="Raw")
+        ax.plot(c_val["mean_predicted"], c_val["observed_rate"], "s-", color="#1b9e77", label="Calibrated")
+        ax.set_title(m_name, fontsize=10)
+        ax.set_xlabel("Predicted Prob")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+
+    axes[0].set_ylabel("Observed Rate")
+    axes[-1].legend(loc="lower right", fontsize=8)
+    plt.tight_layout()
+    plt.savefig(os.path.join(artifacts_dir, "reliability_diagram_all_models.png"), dpi=150)
+    plt.close(fig_all)
+
+
 def compute_permutation_importance(pipe, calibrator, X_test, y_test, eps=1e-6, n_repeats=5, seed=42):
-    """חישוב חשיבות פיצ'רים באמצעות ערבוב עמודה מקורית (עמוד 18)."""
+    """חישוב חשיבות פיצ'רים באמצעות ערבוב עמודה מקורית."""
     rng = np.random.default_rng(seed)
-    base_raw = pipe.predict_proba(X_test)[:, 1]
+    base_raw = predict_positive_proba(pipe, X_test, pos_label=1)
     base_cal = calibrator.predict_proba(base_raw)
     base_loss = compute_log_loss(y_test, base_cal, eps)
 
@@ -51,7 +168,7 @@ def compute_permutation_importance(pipe, calibrator, X_test, y_test, eps=1e-6, n
         for _ in range(n_repeats):
             X_perm = X_test.copy()
             X_perm[col] = rng.permutation(X_perm[col].values)
-            perm_raw = pipe.predict_proba(X_perm)[:, 1]
+            perm_raw = predict_positive_proba(pipe, X_perm, pos_label=1)
             perm_cal = calibrator.predict_proba(perm_raw)
             perm_loss = compute_log_loss(y_test, perm_cal, eps)
             diffs.append(perm_loss - base_loss)
@@ -65,28 +182,66 @@ def compute_permutation_importance(pipe, calibrator, X_test, y_test, eps=1e-6, n
     return pd.DataFrame(rows).sort_values("mean_log_loss_increase", ascending=False)
 
 
-def evaluate_all_models(df, bundle, config):
-    """מריץ הערכה מלאה על סט הבדיקה ושומר predictions.csv, metrics.csv וקבצי עזר."""
+def generate_test_predictions(df, bundle, config):
+    """
+    הפקת תחזיות עיוורות על קבוצת ה-Test ללא חשיפת עמודת המטרה (y).
+    מחזיר ושומר את predictions_unlabeled.csv עם raw_prob ו-calibrated_prob לכל מודל.
+    """
+    artifacts_dir = config["artifacts_dir"]
+    meta_cols = [
+        "booking_id", "split", "hotel", "scheduled_arrival_date",
+        "inferred_entry_date", "arrival_date_month", "arrival_day_of_week",
+        "lead_time", "market_segment", "customer_type"
+    ]
+    allowed_cols = list(dict.fromkeys(meta_cols + CORE_FEATURES))
+
+    test_unlabeled = df[df["split"] == "test"][allowed_cols].copy().reset_index(drop=True)
+    X_test = test_unlabeled[CORE_FEATURES].copy()
+
+    all_preds = []
+    for model_name, info in bundle["models"].items():
+        pipe = info["pipeline"]
+        calibrator = info["calibrator"]
+
+        raw_probs = predict_positive_proba(pipe, X_test, pos_label=1)
+        cal_probs = calibrator.predict_proba(raw_probs)
+        pred_label = (cal_probs >= 0.50).astype(int)
+
+        df_m = test_unlabeled[meta_cols].copy()
+        df_m["model"] = model_name
+        df_m["raw_prob"] = raw_probs
+        df_m["calibrated_prob"] = cal_probs
+        df_m["default_pred"] = pred_label
+        all_preds.append(df_m)
+
+    preds_unlabeled_df = pd.concat(all_preds, ignore_index=True)
+    preds_unlabeled_df.to_csv(os.path.join(artifacts_dir, "predictions_unlabeled.csv"), index=False)
+    return preds_unlabeled_df
+
+
+def evaluate_test_predictions(preds_unlabeled_df, df, bundle, config):
+    """
+    צירוף תוויות האמת ל-predictions.csv וחישוב מדדי הערכה, השוואת כיול, דיאגרמות אמינות וחשיבות מאפיינים.
+    """
     artifacts_dir = config["artifacts_dir"]
     eps = config["epsilon"]
     seed = config["random_seed"]
 
-    test_df = df[df["split"] == "test"].copy()
-    X_test = test_df[CORE_FEATURES]
-    y_test = test_df["y"].values
-    n_test = len(test_df)
+    test_truth = df[df["split"] == "test"][["booking_id", "y"]].copy().reset_index(drop=True)
+    y_test = test_truth["y"].values
+    n_test = len(test_truth)
+
+    preds_df = preds_unlabeled_df.merge(test_truth, on="booking_id", how="inner")
 
     constant_rate = bundle["constant_rate"]
     default_model = bundle["default_model"]
 
-    all_preds = []
     metrics_rows = []
     reliability_rows = []
 
-    # 1. הערכת קו הבסיס הקבוע (Constant-rate reference)
+    # 1. הערכת קו הבסיס הקבוע (Constant-rate Baseline)
     const_probs = np.full(n_test, constant_rate, dtype=float)
-    const_pred_label = (const_probs >= 0.50).astype(int)
-    tn, fp, fn, tp = confusion_matrix(y_test, const_pred_label, labels=[0, 1]).ravel()
+    const_m = compute_classification_metrics(y_test, const_probs, threshold=0.50, eps=eps, roc_auc_override=0.5)
 
     metrics_rows.append({
         "model": "Constant Reference",
@@ -94,78 +249,77 @@ def evaluate_all_models(df, bundle, config):
         "is_default": False,
         "test_n": n_test,
         "fit_time_sec": 0.0,
-        "raw_log_loss": compute_log_loss(y_test, const_probs, eps),
-        "calibrated_log_loss": compute_log_loss(y_test, const_probs, eps),
-        "raw_brier": float(brier_score_loss(y_test, const_probs)),
-        "calibrated_brier": float(brier_score_loss(y_test, const_probs)),
-        "accuracy": float(accuracy_score(y_test, const_pred_label)),
-        "precision": float(precision_score(y_test, const_pred_label, zero_division=0)) if (tp + fp) > 0 else np.nan,
-        "recall": float(recall_score(y_test, const_pred_label, zero_division=0)) if (tp + fn) > 0 else np.nan,
-        "f1": float(f1_score(y_test, const_pred_label, zero_division=0)) if (2 * tp + fp + fn) > 0 else np.nan,
-        "roc_auc": 0.5,
-        "tp": int(tp), "fp": int(fp), "tn": int(tn), "fn": int(fn)
+        "raw_log_loss": const_m["log_loss"],
+        "calibrated_log_loss": const_m["log_loss"],
+        "log_loss_diff": 0.0,
+        "raw_brier": const_m["brier"],
+        "calibrated_brier": const_m["brier"],
+        "brier_diff": 0.0,
+        "calibration_improved": False,
+        "accuracy": const_m["accuracy"],
+        "precision": const_m["precision"],
+        "recall": const_m["recall"],
+        "f1": const_m["f1"],
+        "roc_auc": const_m["roc_auc"],
+        "tp": const_m["tp"], "fp": const_m["fp"], "tn": const_m["tn"], "fn": const_m["fn"]
     })
 
-    # 2. הערכת חמשת המודלים (עמודים 9-10)
+    # 2. הערכת חמשת המודלים על התחזיות שנשמרו והשוואת לפני/אחרי כיול
     for model_name, info in bundle["models"].items():
-        pipe = info["pipeline"]
-        calibrator = info["calibrator"]
+        df_m = preds_df[preds_df["model"] == model_name].sort_values("booking_id").reset_index(drop=True)
+        y_m = df_m["y"].values
+        raw_probs = df_m["raw_prob"].values
+        cal_probs = df_m["calibrated_prob"].values
 
-        raw_probs = pipe.predict_proba(X_test)[:, 1]
-        cal_probs = calibrator.predict_proba(raw_probs)
-        pred_label = (cal_probs >= 0.50).astype(int)
+        raw_loss = compute_log_loss(y_m, raw_probs, eps)
+        raw_brier = compute_brier_score(y_m, raw_probs)
+        cal_m = compute_classification_metrics(y_m, cal_probs, threshold=0.50, eps=eps)
 
-        tn, fp, fn, tp = confusion_matrix(y_test, pred_label, labels=[0, 1]).ravel()
+        loss_diff = cal_m["log_loss"] - raw_loss
+        brier_diff = cal_m["brier"] - raw_brier
 
         metrics_rows.append({
             "model": model_name,
             "setting": info["setting"],
             "is_default": (model_name == default_model),
-            "test_n": n_test,
+            "test_n": len(df_m),
             "fit_time_sec": round(info["fit_time_sec"], 4),
-            "raw_log_loss": compute_log_loss(y_test, raw_probs, eps),
-            "calibrated_log_loss": compute_log_loss(y_test, cal_probs, eps),
-            "raw_brier": float(brier_score_loss(y_test, raw_probs)),
-            "calibrated_brier": float(brier_score_loss(y_test, cal_probs)),
-            "accuracy": float(accuracy_score(y_test, pred_label)),
-            "precision": float(precision_score(y_test, pred_label)) if (tp + fp) > 0 else np.nan,
-            "recall": float(recall_score(y_test, pred_label)) if (tp + fn) > 0 else np.nan,
-            "f1": float(f1_score(y_test, pred_label)) if (2 * tp + fp + fn) > 0 else np.nan,
-            "roc_auc": float(roc_auc_score(y_test, cal_probs)),
-            "tp": int(tp), "fp": int(fp), "tn": int(tn), "fn": int(fn)
+            "raw_log_loss": raw_loss,
+            "calibrated_log_loss": cal_m["log_loss"],
+            "log_loss_diff": loss_diff,
+            "raw_brier": raw_brier,
+            "calibrated_brier": cal_m["brier"],
+            "brier_diff": brier_diff,
+            "calibration_improved": bool(loss_diff < 0 and brier_diff < 0),
+            "accuracy": cal_m["accuracy"],
+            "precision": cal_m["precision"],
+            "recall": cal_m["recall"],
+            "f1": cal_m["f1"],
+            "roc_auc": cal_m["roc_auc"],
+            "tp": cal_m["tp"], "fp": cal_m["fp"], "tn": cal_m["tn"], "fn": cal_m["fn"]
         })
 
-        # שמירת תחזיות ברמת הזמנה
-        df_m = test_df[[
-            "booking_id", "split", "hotel", "scheduled_arrival_date",
-            "inferred_entry_date", "arrival_date_month", "arrival_day_of_week",
-            "lead_time", "market_segment", "customer_type", "y"
-        ]].copy()
-        df_m["model"] = model_name
-        df_m["raw_prob"] = raw_probs
-        df_m["calibrated_prob"] = cal_probs
-        df_m["default_pred"] = pred_label
-        all_preds.append(df_m)
-
-        # חישוב עקומות כיול (לפני ואחרי כיול)
-        rel_raw = compute_reliability_table(y_test, raw_probs)
+        rel_raw = compute_reliability_table(y_m, raw_probs)
         rel_raw["model"] = model_name
         rel_raw["stage"] = "raw"
 
-        rel_cal = compute_reliability_table(y_test, cal_probs)
+        rel_cal = compute_reliability_table(y_m, cal_probs)
         rel_cal["model"] = model_name
         rel_cal["stage"] = "calibrated"
 
         reliability_rows.extend([rel_raw, rel_cal])
 
-    preds_df = pd.concat(all_preds, ignore_index=True)
     metrics_df = pd.DataFrame(metrics_rows)
     reliability_df = pd.concat(reliability_rows, ignore_index=True)
 
-    # חישוב חשיבות פיצ'רים למודל ברירת המחדל (עמוד 18)
+    # יצירת גרפי Reliability Diagram ושמירתם ב-artifacts/
+    plot_reliability_diagrams(reliability_df, default_model, artifacts_dir)
+
+    # חישוב חשיבות פיצ'רים למודל ברירת המחדל
+    X_test_eval = df[df["split"] == "test"][CORE_FEATURES].reset_index(drop=True)
     def_info = bundle["models"][default_model]
     imp_df = compute_permutation_importance(
-        def_info["pipeline"], def_info["calibrator"], X_test, y_test, eps=eps, seed=seed
+        def_info["pipeline"], def_info["calibrator"], X_test_eval, y_test, eps=eps, seed=seed
     )
     imp_df["model"] = default_model
 
@@ -175,3 +329,9 @@ def evaluate_all_models(df, bundle, config):
     imp_df.to_csv(os.path.join(artifacts_dir, "feature_importance.csv"), index=False)
 
     return preds_df, metrics_df, reliability_df, imp_df
+
+
+def evaluate_all_models(df, bundle, config):
+    """מעטפת תאימות המריצה תחילה יצירת תחזיות עיוורות ורק לאחריה הערכה."""
+    preds_unlabeled_df = generate_test_predictions(df, bundle, config)
+    return evaluate_test_predictions(preds_unlabeled_df, df, bundle, config)
