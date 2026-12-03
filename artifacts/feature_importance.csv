@@ -1,5 +1,5 @@
 feature,mean_log_loss_increase,std_log_loss_increase,model
-lead_time_bucket,0.03812075707800964,0.0017104193796969084,Random Forest
+lead_time_bucket,0.03812075707800962,0.0017104193796969253,Random Forest
 market_segment,0.034367391345564303,0.0013398918488789703,Random Forest
 lead_time,0.02877495524257414,0.001363365631869747,Random Forest
 customer_type,0.023610516738453,0.0006203763156806048,Random Forest

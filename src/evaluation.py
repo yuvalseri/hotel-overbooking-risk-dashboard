@@ -331,7 +331,175 @@ def evaluate_test_predictions(preds_unlabeled_df, df, bundle, config):
     return preds_df, metrics_df, reliability_df, imp_df
 
 
+def compute_dynamic_confusion_matrix(
+    predictions_df: pd.DataFrame,
+    model_name: str,
+    threshold: float = 0.50,
+    prob_col: str = "calibrated_prob",
+) -> dict:
+    """Computes confusion matrix counts and Precision/Recall/F1/Accuracy for a model and threshold."""
+    if not (0.0 <= threshold <= 1.0):
+        raise ValueError(f"threshold must be within [0.0, 1.0], got {threshold}")
+
+    required_cols = {"model", "y", prob_col}
+    missing = required_cols - set(predictions_df.columns)
+    if missing:
+        raise ValueError(f"predictions_df is missing required columns: {sorted(missing)}")
+
+    subset = predictions_df[predictions_df["model"] == model_name].copy()
+    if subset.empty:
+        available = sorted(predictions_df["model"].unique().tolist())
+        raise ValueError(f"Model '{model_name}' not found. Available models: {available}")
+
+    y_true = subset["y"].astype(int).to_numpy()
+    probs = subset[prob_col].astype(float).to_numpy()
+    y_pred = (probs >= float(threshold)).astype(int)
+
+    tp = int(np.sum((y_true == 1) & (y_pred == 1)))
+    fp = int(np.sum((y_true == 0) & (y_pred == 1)))
+    tn = int(np.sum((y_true == 0) & (y_pred == 0)))
+    fn = int(np.sum((y_true == 1) & (y_pred == 0)))
+    total_samples = int(len(y_true))
+
+    precision = float(tp / (tp + fp)) if (tp + fp) > 0 else np.nan
+    recall = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
+    if np.isnan(precision) or (precision + recall) == 0:
+        f1 = 0.0
+    else:
+        f1 = float(2.0 * precision * recall / (precision + recall))
+    accuracy = float((tp + tn) / total_samples) if total_samples > 0 else 0.0
+
+    confusion_table = pd.DataFrame(
+        [
+            {"Actual \\ Predicted": "Actual 1 (Canceled)", "Predicted 1 (Cancel)": tp, "Predicted 0 (Arrive)": fn},
+            {"Actual \\ Predicted": "Actual 0 (Arrived)", "Predicted 1 (Cancel)": fp, "Predicted 0 (Arrive)": tn},
+        ]
+    )
+
+    return {
+        "model": model_name,
+        "prob_col": prob_col,
+        "threshold": round(float(threshold), 4),
+        "total_samples": total_samples,
+        "actual_positives": int(tp + fn),
+        "actual_negatives": int(tn + fp),
+        "predicted_positives": int(tp + fp),
+        "predicted_negatives": int(tn + fn),
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "accuracy": accuracy,
+        "confusion_table": confusion_table,
+    }
+
+
 def evaluate_all_models(df, bundle, config):
     """מעטפת תאימות המריצה תחילה יצירת תחזיות עיוורות ורק לאחריה הערכה."""
     preds_unlabeled_df = generate_test_predictions(df, bundle, config)
     return evaluate_test_predictions(preds_unlabeled_df, df, bundle, config)
+
+def evaluate_threshold_costs(
+    predictions_df: pd.DataFrame,
+    fp_cost: float,
+    fn_cost: float,
+    user_threshold: float = 0.50,
+    prob_col: str = "calibrated_prob",
+    models: list[str] | None = None,
+) -> pd.DataFrame:
+    """Computes total and per-booking classification costs across models for default (0.50), user, and cost-optimal thresholds."""
+    if fp_cost < 0 or fn_cost < 0:
+        raise ValueError(f"Costs must be non-negative, got fp_cost={fp_cost}, fn_cost={fn_cost}")
+    if (fp_cost + fn_cost) <= 0:
+        raise ValueError("Sum of fp_cost and fn_cost must be strictly positive.")
+    if not (0.0 <= user_threshold <= 1.0):
+        raise ValueError(f"user_threshold must be within [0.0, 1.0], got {user_threshold}")
+
+    required_cols = {"model", "y", prob_col}
+    missing = required_cols - set(predictions_df.columns)
+    if missing:
+        raise ValueError(f"predictions_df is missing required columns: {sorted(missing)}")
+
+    # Theoretical Bayes-optimal threshold for calibrated probabilities
+    bayes_opt_threshold = float(fp_cost / (fp_cost + fn_cost))
+
+    available_models = list(dict.fromkeys(predictions_df["model"].tolist()))
+    target_models = models if models is not None else available_models
+
+    # Verify identical evaluation sample count across all evaluated models
+    sample_counts = {
+        m: len(predictions_df[predictions_df["model"] == m]) for m in target_models
+    }
+    if len(set(sample_counts.values())) > 1:
+        raise ValueError(f"Models do not share the same record count: {sample_counts}")
+
+    rows = []
+    for model_name in target_models:
+        subset = predictions_df[predictions_df["model"] == model_name]
+        if subset.empty:
+            raise ValueError(f"Model '{model_name}' not found in predictions_df.")
+
+        if "booking_id" in subset.columns:
+            subset = subset.sort_values("booking_id")
+
+        y_true = subset["y"].astype(int).to_numpy()
+        probs = subset[prob_col].astype(float).to_numpy()
+        n_records = len(y_true)
+
+        # Find exact empirical cost-minimizing threshold on this dataset (starting from Bayes optimal)
+        candidate_thresholds = np.unique(
+            np.clip(np.concatenate(([0.0, bayes_opt_threshold, 1.0], np.round(probs, 4))), 0.0, 1.0)
+        )
+        best_thr = bayes_opt_threshold
+        best_cost = float("inf")
+        for thr in candidate_thresholds:
+            y_pred_tmp = (probs >= thr).astype(int)
+            fp_tmp = int(np.sum((y_true == 0) & (y_pred_tmp == 1)))
+            fn_tmp = int(np.sum((y_true == 1) & (y_pred_tmp == 0)))
+            cost_tmp = fp_tmp * fp_cost + fn_tmp * fn_cost
+            if cost_tmp < best_cost or (np.isclose(cost_tmp, best_cost) and abs(thr - bayes_opt_threshold) < abs(best_thr - bayes_opt_threshold)):
+                best_cost = cost_tmp
+                best_thr = float(thr)
+
+        threshold_specs = [
+            ("default_0.50", 0.50),
+            ("user_selected", float(user_threshold)),
+            ("cost_optimal", best_thr),
+        ]
+
+        for policy_label, thr in threshold_specs:
+            y_pred = (probs >= thr).astype(int)
+            tp = int(np.sum((y_true == 1) & (y_pred == 1)))
+            fp = int(np.sum((y_true == 0) & (y_pred == 1)))
+            tn = int(np.sum((y_true == 0) & (y_pred == 0)))
+            fn = int(np.sum((y_true == 1) & (y_pred == 0)))
+
+            total_cost = float(fp * fp_cost + fn * fn_cost)
+            cost_per_booking = float(total_cost / n_records) if n_records > 0 else 0.0
+            precision = float(tp / (tp + fp)) if (tp + fp) > 0 else np.nan
+            recall = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
+
+            rows.append(
+                {
+                    "model": model_name,
+                    "policy": policy_label,
+                    "threshold": round(thr, 4),
+                    "bayes_theoretical_threshold": round(bayes_opt_threshold, 4),
+                    "n_records": n_records,
+                    "fp_cost_unit": float(fp_cost),
+                    "fn_cost_unit": float(fn_cost),
+                    "tp": tp,
+                    "fp": fp,
+                    "tn": tn,
+                    "fn": fn,
+                    "total_cost": round(total_cost, 2),
+                    "cost_per_booking": round(cost_per_booking, 4),
+                    "precision": round(precision, 4) if not np.isnan(precision) else np.nan,
+                    "recall": round(recall, 4),
+                }
+            )
+
+    return pd.DataFrame(rows)

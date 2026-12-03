@@ -5,4 +5,8 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
-https://github.com/yuvalseri/hotel-overbooking-risk-dashboard.git
+.pytest_cache/
+artifacts/*.joblib
+artifacts/predictions*.csv
+__pycache__/
+*.pyc
